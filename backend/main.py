@@ -10,8 +10,15 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
-from models import DiscoverRequest, DiscoverResponse, PlanRequest, PlanResponse
-from ranker import generate_action_plan, rank_opportunities
+from models import (
+    ChatRequest,
+    ChatResponse,
+    DiscoverRequest,
+    DiscoverResponse,
+    PlanRequest,
+    PlanResponse,
+)
+from ranker import answer_chat, generate_action_plan, rank_opportunities
 from sources import select_target_sources
 from tinyfish_client import TinyFishConfigError, discover_live_opportunities
 
@@ -138,6 +145,16 @@ async def discover_opportunities_stream(req: DiscoverRequest):
 @app.post("/api/plan", response_model=PlanResponse)
 async def create_action_plan(req: PlanRequest):
     return await generate_action_plan(req.profile, req.opportunity)
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+async def chat_with_assistant(req: ChatRequest):
+    return await answer_chat(
+        message=req.message,
+        history=req.history,
+        profile=req.profile,
+        opportunities=req.opportunities,
+    )
 
 
 if __name__ == "__main__":

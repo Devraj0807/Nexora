@@ -101,10 +101,43 @@ def test_plan_endpoint():
     assert len(data["timeline"]) >= 3
 
 
+def test_chat_endpoint():
+    resp = client.post(
+        "/api/chat",
+        json={
+            "message": "Soonest deadlines?",
+            "history": [],
+            "profile": {"skills": ["Python"], "interests": ["Agentic AI"]},
+            "opportunities": [
+                {
+                    "id": "opp_1",
+                    "title": "PromptWars Buildathon",
+                    "organizer": "AIGloryThm",
+                    "category": "Hackathon",
+                    "deadline": "2026-12-20",
+                    "deadline_raw": "Dec 20, 2026",
+                    "eligibility": "Global builders",
+                    "reward": "$5,000",
+                    "application_url": "https://example.com/apply",
+                    "source_url": "https://example.com",
+                    "match_score": 92,
+                    "match_reason": "Matches Python.",
+                    "tags": ["AI"],
+                }
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "PromptWars Buildathon" in data["reply"]
+    assert "opp_1" in data["recommended_ids"]
+
+
 if __name__ == "__main__":
     test_health_endpoint()
     test_source_selection()
     test_extract_and_normalize()
     test_ranking()
     test_plan_endpoint()
+    test_chat_endpoint()
     print("ALL BACKEND CHECKS PASSED")

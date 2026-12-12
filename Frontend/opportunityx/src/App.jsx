@@ -13,6 +13,7 @@ import { celebrate } from './extras'
 import { CATEGORIES } from './utils'
 import Hero from './components/Hero'
 import Tracker from './components/Tracker'
+import ChatWidget from './components/ChatWidget'
 import { NotificationBell, Toasts } from './components/Notifications'
 
 const EMPTY = { skills: [], interests: [], categories: [], remote_only: false, paid_only: false, location: '', urls: '' }
@@ -183,6 +184,11 @@ export default function App() {
         <PlanDrawer key={planFor.id} item={planFor} profile={request.current || toRequest(form)} cache={plans.current}
           done={current?.done || []} onToggle={(label, total) => toggleTask(planFor, label, total)} onClose={closePlan} />
       )}
+      <ChatWidget
+        profile={request.current || toRequest(form)}
+        opportunities={result?.opportunities || []}
+        onOpenPlan={setPlanFor}
+      />
       <Toasts toasts={toasts} dismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
     </div>
   )

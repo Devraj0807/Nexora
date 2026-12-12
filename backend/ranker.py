@@ -7,6 +7,8 @@ from typing import List, Optional
 import httpx
 
 from models import (
+    ChatMessage,
+    ChatResponse,
     ChecklistItem,
     Opportunity,
     PlanOpportunityInput,
@@ -236,3 +238,146 @@ async def generate_action_plan(
             return llm_plan
 
     return _build_deterministic_plan(profile, opp)
+
+
+async def _try_gemini_chat(
+    api_key: str,
+    message: str,
+    history: List[ChatMessage],
+    profile: Optional[UserProfile],
+    opportunities: List[Opportunity],
+) -> Optional[ChatResponse]:
+    opp_context = [
+        {
+            "id": o.id,
+            "title": o.title,
+            "organizer": o.organizer,
+            "category": o.category,
+            "deadline": o.deadline_raw or o.deadline or "Not specified",
+            "eligibility": o.eligibility,
+            "reward": o.reward,
+            "match_score": o.match_score,
+            "application_url": o.application_url,
+        }
+        for o in opportunities[:15]
+    ]
+    profile_ctx = profile.model_dump() if profile else {}
+    history_ctx = [{"role": h.role, "content": h.content} for h in history[-6:]]
+
+    prompt = (
+        "You are OpportunityX AI, a concise, helpful assistant inside an opportunity discovery dashboard. "
+        "Answer ONLY using the provided live TinyFish-discovered opportunities and user profile—never invent fake opportunities or deadlines. "
+        f"User profile: {json.dumps(profile_ctx)}\n"
+        f"Live discovered opportunities: {json.dumps(opp_context)}\n"
+        f"Recent conversation: {json.dumps(history_ctx)}\n"
+        f"User question: {message}\n"
+        'Return ONLY valid JSON: {"reply": string, "recommended_ids": [string]} '
+        "(include up to 3 relevant opportunity IDs in recommended_ids if applicable)."
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, json=payload, timeout=10.0)
+        if resp.status_code != 200:
+            return None
+        raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        cleaned = re.sub(r"^```(?:json)?|```$", "", raw_text.strip(), flags=re.IGNORECASE).strip()
+        parsed = json.loads(cleaned)
+        valid_ids = {o.id for o in opportunities}
+        rec_ids = [str(i) for i in parsed.get("recommended_ids", []) if str(i) in valid_ids][:3]
+        return ChatResponse(reply=str(parsed["reply"]), recommended_ids=rec_ids)
+    except Exception:
+        return None
+
+
+def _build_grounded_chat_reply(
+    message: str,
+    profile: Optional[UserProfile],
+    opportunities: List[Opportunity],
+) -> ChatResponse:
+    q = message.strip().lower()
+
+    if not opportunities:
+        skills_note = (
+            f" for your skills ({', '.join(profile.skills[:4])})"
+            if profile and profile.skills
+            else ""
+        )
+        return ChatResponse(
+            reply=(
+                f"No live opportunities are loaded yet{skills_note}. "
+                "Click 'Discover Opportunities' in the left panel (or paste a URL in Judge's Challenge) "
+                "to run the live TinyFish agent first—then ask me to compare deadlines, rewards, or best matches!"
+            ),
+            recommended_ids=[],
+        )
+
+    if any(w in q for w in ("deadline", "soon", "urgent", "due", "when")):
+        dated = [
+            (o, _days_until(o.deadline))
+            for o in opportunities
+        ]
+        dated.sort(key=lambda pair: (pair[1] is None, pair[1] if pair[1] is not None else 9999, -pair[0].match_score))
+        top = [o for o, _ in dated[:3]]
+        lines = [
+            f"• {o.title} ({o.category}) — Deadline: {o.deadline_raw or o.deadline or 'Not specified'} | Match: {o.match_score}%"
+            for o in top
+        ]
+        return ChatResponse(
+            reply="Here are the most urgent / upcoming deadlines from your live scan:\n" + "\n".join(lines),
+            recommended_ids=[o.id for o in top],
+        )
+
+    if any(w in q for w in ("reward", "prize", "money", "paid", "stipend", "grant", "funding")):
+        rewarded = sorted(
+            opportunities,
+            key=lambda o: (
+                0 if any(k in o.reward.lower() for k in ("$", "€", "£", "₹", "prize", "grant", "stipend", "funding", "investment")) else 1,
+                -o.match_score,
+            ),
+        )[:3]
+        lines = [
+            f"• {o.title} — Reward: {o.reward} | Match: {o.match_score}%"
+            for o in rewarded
+        ]
+        return ChatResponse(
+            reply="Top opportunities with listed rewards/funding from your live scan:\n" + "\n".join(lines),
+            recommended_ids=[o.id for o in rewarded],
+        )
+
+    query_terms = [t for t in re.findall(r"[a-z0-9+#.-]{2,}", q) if t not in {"what", "which", "best", "for", "with", "that", "this", "show", "tell", "about", "find", "the", "and", "are", "have", "any"}]
+    scored: List[tuple[int, Opportunity]] = []
+    for o in opportunities:
+        blob = " ".join([o.title, o.organizer, o.category, o.eligibility, o.reward, " ".join(o.tags)]).lower()
+        hits = sum(1 for term in query_terms if term in blob)
+        scored.append((hits * 25 + o.match_score, o))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    top = [o for _, o in scored[:3]]
+    lines = [
+        f"• {o.title} ({o.match_score}% match) — {o.category} by {o.organizer} | Deadline: {o.deadline_raw} | {o.reward}"
+        for o in top
+    ]
+    return ChatResponse(
+        reply="Based on your live TinyFish results, here are the strongest matches:\n" + "\n".join(lines) + "\n\nClick any item below to open its Action Plan.",
+        recommended_ids=[o.id for o in top],
+    )
+
+
+async def answer_chat(
+    message: str,
+    history: List[ChatMessage],
+    profile: Optional[UserProfile],
+    opportunities: List[Opportunity],
+) -> ChatResponse:
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        llm_reply = await _try_gemini_chat(gemini_key, message, history, profile, opportunities)
+        if llm_reply is not None:
+            return llm_reply
+
+    return _build_grounded_chat_reply(message, profile, opportunities)

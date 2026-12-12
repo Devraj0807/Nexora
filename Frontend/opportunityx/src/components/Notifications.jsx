@@ -56,7 +56,7 @@ export function NotificationBell({ notes, setNotes }) {
 
 export function Toasts({ toasts, dismiss }) {
   return (
-    <div aria-live="polite" className="fixed bottom-4 right-4 z-40 w-[min(22rem,92vw)] space-y-2">
+    <div aria-live="polite" className="fixed bottom-4 left-4 z-40 w-[min(22rem,92vw)] space-y-2">
       {toasts.map((t) => (
         <div key={t.id} className="slide-in flex gap-3 rounded-2xl border-l-8 bg-panel p-4 shadow-2xl" style={{ borderColor: KIND[t.kind] }}>
           <div className="min-w-0 flex-1">

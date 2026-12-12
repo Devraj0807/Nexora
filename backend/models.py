@@ -128,3 +128,20 @@ class PlanResponse(BaseModel):
     checklist: List[ChecklistItem]
     timeline: List[TimelineStep]
     tips: List[str]
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[ChatMessage] = Field(default_factory=list)
+    profile: Optional[UserProfile] = None
+    opportunities: List[Opportunity] = Field(default_factory=list)
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    recommended_ids: List[str] = Field(default_factory=list)
