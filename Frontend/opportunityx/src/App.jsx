@@ -35,6 +35,7 @@ export default function App() {
   const notesRef = useRef(notes)
   notesRef.current = notes
   const [running, setRunning] = useState(false)
+  const [liveSources, setLiveSources] = useState({})
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [planFor, setPlanFor] = useState(null)
@@ -127,10 +128,21 @@ export default function App() {
     request.current = profile
     plans.current = new Map()
     setRunning(true)
+    setLiveSources({})
     setError('')
     setResult(null)
     try {
-      const data = await discover(profile, ctrl.signal)
+      const data = await discover(profile, ctrl.signal, (ev) => {
+        if (!ev.url) return
+        setLiveSources((prev) => {
+          const cur = prev[ev.url] || { url: ev.url, status: 'scanning', purpose: 'Connecting to TinyFish...', count: 0 }
+          if (ev.type === 'STREAMING_URL') return { ...prev, [ev.url]: { ...cur, streamingUrl: ev.streaming_url } }
+          if (ev.type === 'PROGRESS') return { ...prev, [ev.url]: { ...cur, purpose: ev.purpose || cur.purpose } }
+          if (ev.type === 'SOURCE_DONE') return { ...prev, [ev.url]: { ...cur, status: 'success', count: ev.count ?? 0, streamingUrl: ev.streaming_url || cur.streamingUrl, purpose: `Extracted ${ev.count ?? 0} opportunities` } }
+          if (ev.type === 'SOURCE_ERROR') return { ...prev, [ev.url]: { ...cur, status: 'failed', purpose: ev.error || 'Failed' } }
+          return prev
+        })
+      })
       if (controller.current === ctrl) {
         setResult(data)
         const n = data.opportunities.length
@@ -191,7 +203,7 @@ export default function App() {
             </div>
           )}
 
-          {(running || result) && <AgentActivity running={running} run={result} />}
+          {(running || result) && <AgentActivity running={running} run={result} liveSources={liveSources} />}
           {!running && !result && <><Challenge onRun={challenge} /><Hero /></>}
           {!running && result && <Highlights items={result.opportunities} onPlan={setPlanFor} />}
           {!running && result && (

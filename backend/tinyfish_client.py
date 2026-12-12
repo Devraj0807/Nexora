@@ -304,22 +304,34 @@ async def discover_live_opportunities(
         raise TinyFishConfigError("TINYFISH_API_KEY is not set in backend/.env")
 
     base_url = os.getenv("TINYFISH_BASE_URL", "https://agent.tinyfish.ai").strip()
-    timeout_seconds = float(os.getenv("TINYFISH_TIMEOUT_SECONDS", "120"))
+    timeout_seconds = float(os.getenv("TINYFISH_TIMEOUT_SECONDS", "75"))
+
+    async def _run_with_wall_timeout(client: httpx.AsyncClient, url: str, cat: str):
+        try:
+            return await asyncio.wait_for(
+                fetch_source_with_tinyfish(
+                    client=client,
+                    url=url,
+                    category=cat,
+                    profile=profile,
+                    api_key=api_key,
+                    base_url=base_url,
+                    timeout_seconds=timeout_seconds,
+                    on_event=on_event,
+                ),
+                timeout=timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            err = f"Timed out after {int(timeout_seconds)}s"
+            if on_event:
+                await on_event({"type": "SOURCE_ERROR", "url": url, "error": err})
+            return (
+                SourceStatus(url=url, category=cat, status="failed", count=0, error=err),
+                [],
+            )
 
     async with httpx.AsyncClient() as client:
-        tasks = [
-            fetch_source_with_tinyfish(
-                client=client,
-                url=url,
-                category=cat,
-                profile=profile,
-                api_key=api_key,
-                base_url=base_url,
-                timeout_seconds=timeout_seconds,
-                on_event=on_event,
-            )
-            for url, cat in targets
-        ]
+        tasks = [_run_with_wall_timeout(client, url, cat) for url, cat in targets]
         results = await asyncio.gather(*tasks)
 
     statuses: List[SourceStatus] = []

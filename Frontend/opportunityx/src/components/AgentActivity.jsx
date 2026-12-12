@@ -11,21 +11,56 @@ function Elapsed() {
   return <span className="font-display text-4xl font-bold tabular-nums text-scan">{s}s</span>
 }
 
-export default function AgentActivity({ running, run }) {
+export default function AgentActivity({ running, run, liveSources = {} }) {
   const [open, setOpen] = useState(true)
 
   if (running) {
+    const liveList = Object.values(liveSources)
     return (
-      <section aria-live="polite" className="flex items-center gap-5 glass p-6">
-        <div aria-hidden className="relative size-20 shrink-0 overflow-hidden rounded-full border-2 border-scan">
-          <div className="sweep absolute inset-0 rounded-full" style={{ background: 'conic-gradient(transparent 260deg, var(--color-scan))' }} />
-          <div className="absolute inset-5 rounded-full border border-scan/50 bg-panel" />
+      <section aria-live="polite" className="glass space-y-4 p-6">
+        <div className="flex items-center gap-5">
+          <div aria-hidden className="relative size-16 shrink-0 overflow-hidden rounded-full border-2 border-scan">
+            <div className="sweep absolute inset-0 rounded-full" style={{ background: 'conic-gradient(transparent 260deg, var(--color-scan))' }} />
+            <div className="absolute inset-4 rounded-full border border-scan/50 bg-panel" />
+          </div>
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold">TinyFish Agent navigating live web sources...</h2>
+            <p className="text-soft">
+              {liveList.length > 0
+                ? `Tracking ${liveList.length} live browser session${liveList.length === 1 ? '' : 's'} in real time.`
+                : 'Connecting to TinyFish cloud browsers...'}
+            </p>
+          </div>
+          <Elapsed />
         </div>
-        <div className="flex-1">
-          <h2 className="text-2xl font-bold">TinyFish Agent navigating live web sources...</h2>
-          <p className="text-soft">Live pages can take a minute or more. Sources appear here when the run finishes.</p>
-        </div>
-        <Elapsed />
+        {liveList.length > 0 && (
+          <ul className="grid gap-2 md:grid-cols-2">
+            {liveList.map((s) => {
+              const liveHref = safeUrl(s.streamingUrl)
+              const dot =
+                s.status === 'success'
+                  ? 'bg-emerald-400'
+                  : s.status === 'failed'
+                    ? 'bg-rose-400'
+                    : 'bg-scan animate-pulse'
+              return (
+                <li key={s.url} className="rounded-xl border border-white/10 bg-ground/80 p-3 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className={`size-2.5 shrink-0 rounded-full ${dot}`} />
+                    <span className="min-w-0 flex-1 truncate font-bold">{s.url}</span>
+                    {liveHref && (
+                      <a href={liveHref} target="_blank" rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 rounded bg-scan/20 px-2 py-0.5 text-xs font-bold text-scan hover:bg-scan hover:text-ground">
+                        Watch live <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-soft">{s.purpose}</p>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </section>
     )
   }
