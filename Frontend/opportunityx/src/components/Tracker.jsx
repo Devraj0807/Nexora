@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, CalendarClock, ExternalLink, ListChecks, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, ExternalLink, ListChecks, Plus, Trash2 } from 'lucide-react'
 import { safeUrl } from '../api'
 import { categoryStyle, STATUS } from '../theme'
-import { deadlineInfo } from '../utils'
+import { CATEGORIES, deadlineInfo } from '../utils'
 
 const ORDER = Object.keys(STATUS)
 
@@ -36,10 +36,32 @@ function Ticket({ entry, onMove, onRemove, onPlan }) {
   )
 }
 
-export default function Tracker({ tracked, onMove, onRemove, onPlan }) {
+export default function Tracker({ tracked, onMove, onRemove, onPlan, onAddTask }) {
   const [over, setOver] = useState(null)
+  const [title, setTitle] = useState('')
+  const [category, setCategory] = useState(CATEGORIES[0] || 'Hackathon')
+  const [deadline, setDeadline] = useState('')
+  const [organizer, setOrganizer] = useState('')
+  const [url, setUrl] = useState('')
   const completed = tracked.filter((t) => t.status === 'completed').length
   const percent = tracked.length ? Math.round((100 * completed) / tracked.length) : 0
+
+  const submitTask = (e) => {
+    e.preventDefault()
+    const cleanTitle = title.trim()
+    if (!cleanTitle || !onAddTask) return
+    onAddTask({
+      title: cleanTitle,
+      category,
+      deadline: deadline || null,
+      organizer: organizer.trim() || 'Upcoming Task',
+      application_url: url.trim(),
+    })
+    setTitle('')
+    setDeadline('')
+    setOrganizer('')
+    setUrl('')
+  }
 
   return (
     <section className="space-y-5">
@@ -52,6 +74,56 @@ export default function Tracker({ tracked, onMove, onRemove, onPlan }) {
           <p className="text-soft">{completed} of {tracked.length} completed. Drag cards between columns or use the arrows.</p>
         </div>
       </div>
+
+      <form onSubmit={submitTask} className="glass grid gap-3 p-4 md:grid-cols-[minmax(0,2fr)_160px_160px_minmax(0,1.2fr)_auto] md:items-end">
+        <label className="block text-sm font-bold text-soft">
+          Upcoming task or opportunity
+          <input
+            type="text"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="e.g., Polish pitch deck for PromptWars"
+            className="field mt-1 font-normal"
+          />
+        </label>
+        <label className="block text-sm font-bold text-soft">
+          Category
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className="field mt-1 font-normal">
+            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </label>
+        <label className="block text-sm font-bold text-soft">
+          Deadline
+          <input
+            type="date"
+            value={deadline}
+            onChange={(e) => setDeadline(e.target.value)}
+            className="field mt-1 font-normal"
+          />
+        </label>
+        <label className="block text-sm font-bold text-soft">
+          Note / Link (optional)
+          <input
+            type="text"
+            value={organizer || url}
+            onChange={(e) => {
+              const v = e.target.value
+              if (/^https?:\/\//i.test(v.trim())) { setUrl(v); setOrganizer('') }
+              else { setOrganizer(v); setUrl('') }
+            }}
+            placeholder="Organizer or https://..."
+            className="field mt-1 font-normal"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={!title.trim()}
+          className="inline-flex h-[42px] items-center justify-center gap-1.5 rounded-lg bg-plan px-4 font-bold text-ground transition hover:opacity-90 disabled:opacity-40"
+        >
+          <Plus size={18} /> Add to Pending
+        </button>
+      </form>
 
       <div className="grid items-start gap-4 md:grid-cols-3">
         {Object.entries(STATUS).map(([key, { label, color, Icon, hint }]) => {

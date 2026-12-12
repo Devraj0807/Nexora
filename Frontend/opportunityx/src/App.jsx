@@ -81,6 +81,26 @@ export default function App() {
     setTracked((list) => (list.some((t) => t.id === item.id) ? list : [...list, entryFor(item, 'pending')]))
     notify('info', 'Added to Pending', item.title)
   }
+  const addCustomTask = ({ title, category, deadline, organizer, application_url }) => {
+    const cleanUrl = /^https?:\/\//i.test(application_url || '') ? application_url : ''
+    const item = {
+      id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      organizer: organizer || 'Upcoming Task',
+      category: category || 'Hackathon',
+      deadline: deadline || null,
+      deadline_raw: deadline || 'Not specified',
+      eligibility: 'Personal upcoming task',
+      reward: 'Custom milestone',
+      application_url: cleanUrl,
+      source_url: cleanUrl,
+      match_score: 100,
+      match_reason: 'Added directly to your upcoming tasks.',
+      tags: [],
+    }
+    setTracked((list) => [entryFor(item, 'pending'), ...list])
+    notify('info', 'Added to Pending', item.title)
+  }
   const move = (id, status) => {
     const entry = tracked.find((t) => t.id === id)
     if (!entry || entry.status === status) return
@@ -155,7 +175,7 @@ export default function App() {
         <NotificationBell notes={notes} setNotes={setNotes} />
       </header>
 
-      {onTracker && <Tracker tracked={tracked} onMove={move} onRemove={remove} onPlan={setPlanFor} />}
+      {onTracker && <Tracker tracked={tracked} onMove={move} onRemove={remove} onPlan={setPlanFor} onAddTask={addCustomTask} />}
 
       {/* Hidden rather than unmounted, so filters and drafts survive a visit to the tracker */}
       <div className={onTracker ? 'hidden' : 'grid items-start gap-5 lg:grid-cols-[360px_minmax(0,1fr)]'}>
