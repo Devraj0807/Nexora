@@ -24,7 +24,7 @@ def test_source_selection():
     )
     urls = [u for u, _ in targets]
     assert "https://example.com/fellowship" in urls
-    assert any("devpost.com" in u for u in urls)
+    assert any("mlh.io" in u or "unstop.com" in u for u in urls)
 
 
 def test_extract_and_normalize():
