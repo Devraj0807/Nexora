@@ -4,23 +4,25 @@ from urllib.parse import urlparse
 
 CURATED_SOURCES: dict[str, List[str]] = {
     "Hackathon": [
-        "https://devpost.com/hackathons",
         "https://mlh.io/seasons/2026/events",
+        "https://unstop.com/hackathons",
+        "https://devpost.com/hackathons",
     ],
     "Internship": [
+        "https://unstop.com/internships",
         "https://www.ycombinator.com/internships",
-        "https://github.com/SimplifyJobs/Summer2026-Internships",
     ],
     "Grant": [
-        "https://www.ycombinator.com/rfs",
         "https://merge.club/grants",
+        "https://www.ycombinator.com/rfs",
     ],
     "Scholarship": [
+        "https://unstop.com/scholarships",
         "https://bold.org/scholarships/computer-science/",
     ],
     "Startup Program": [
+        "https://www.ycombinator.com/rfs",
         "https://www.ycombinator.com/apply",
-        "https://www.techstars.com/accelerators",
     ],
 }
 

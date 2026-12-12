@@ -18,6 +18,18 @@ from models import (
 )
 
 
+SYNONYMS: dict[str, tuple[str, ...]] = {
+    "ai": ("artificial intelligence", "machine learning", "ml", "llm", "genai", "agentic", "deep learning"),
+    "ml": ("machine learning", "ai", "artificial intelligence", "data science", "deep learning"),
+    "ai/ml": ("ai", "ml", "machine learning", "artificial intelligence", "llm", "genai", "agentic"),
+    "agentic": ("agent", "agents", "autonomous", "llm", "ai"),
+    "react": ("frontend", "next.js", "nextjs", "javascript", "typescript", "web"),
+    "python": ("fastapi", "django", "flask", "ai", "ml", "data"),
+    "web": ("frontend", "backend", "full-stack", "fullstack", "react", "node"),
+    "startup": ("founder", "venture", "accelerator", "incubator", "seed"),
+}
+
+
 def _tokenize(items: List[str]) -> List[str]:
     tokens: List[str] = []
     for item in items:
@@ -27,69 +39,106 @@ def _tokenize(items: List[str]) -> List[str]:
     return tokens
 
 
+def _expand_terms(raw_terms: List[str]) -> List[str]:
+    expanded: List[str] = []
+    seen: set[str] = set()
+    for term in raw_terms:
+        for part in [term, *re.split(r"[\s/,+|]+", term)]:
+            p = part.strip().lower()
+            if len(p) >= 2 and p not in seen:
+                seen.add(p)
+                expanded.append(p)
+            for syn in SYNONYMS.get(p, ()):
+                if syn not in seen:
+                    seen.add(syn)
+                    expanded.append(syn)
+    return expanded
+
+
 def rank_opportunities(
     opportunities: List[Opportunity],
     profile: UserProfile,
 ) -> List[Opportunity]:
     """Score and sort live opportunities against the user's skills, interests, and preferences."""
-    skills = _tokenize(profile.skills)
-    interests = _tokenize(profile.interests)
+    raw_skills = _tokenize(profile.skills)
+    raw_interests = _tokenize(profile.interests)
+    skill_terms = _expand_terms(raw_skills)
+    interest_terms = _expand_terms(raw_interests)
     selected_cats = {c.strip().lower() for c in profile.categories if c.strip()}
 
     ranked: List[Opportunity] = []
     for opp in opportunities:
-        searchable = " ".join(
-            [
-                opp.title,
-                opp.organizer,
-                opp.category,
-                opp.eligibility,
-                opp.reward,
-                " ".join(opp.tags),
-            ]
-        ).lower()
+        title_tags = " ".join([opp.title, " ".join(opp.tags)]).lower()
+        body = " ".join([opp.organizer, opp.category, opp.eligibility, opp.reward]).lower()
+        searchable = f"{title_tags} {body}"
 
-        score = 45
+        score = 40
         reasons: List[str] = []
 
         if not selected_cats or opp.category.lower() in selected_cats:
-            score += 15
+            score += 20
             if selected_cats:
                 reasons.append(f"matches your {opp.category} focus")
 
-        matched_skills = [s for s in skills if s in searchable]
-        if matched_skills:
-            score += min(20, len(matched_skills) * 8)
-            reasons.append(f"aligns with skills ({', '.join(matched_skills[:3])})")
+        matched_skills = [
+            s for s in raw_skills
+            if s in searchable or any(t in searchable for t in _expand_terms([s]))
+        ]
+        title_skill_hits = sum(1 for t in skill_terms if t in title_tags)
+        body_skill_hits = sum(1 for t in skill_terms if t in body and t not in title_tags)
+        if matched_skills or title_skill_hits or body_skill_hits:
+            score += min(24, title_skill_hits * 10 + body_skill_hits * 5)
+            label = ", ".join(matched_skills[:3]) if matched_skills else "related tech stack"
+            reasons.append(f"aligns with skills ({label})")
 
-        matched_interests = [i for i in interests if i in searchable]
-        if matched_interests:
-            score += min(15, len(matched_interests) * 7)
-            reasons.append(f"fits interests ({', '.join(matched_interests[:2])})")
+        matched_interests = [
+            i for i in raw_interests
+            if i in searchable or any(t in searchable for t in _expand_terms([i]))
+        ]
+        title_int_hits = sum(1 for t in interest_terms if t in title_tags)
+        body_int_hits = sum(1 for t in interest_terms if t in body and t not in title_tags)
+        if matched_interests or title_int_hits or body_int_hits:
+            score += min(16, title_int_hits * 8 + body_int_hits * 4)
+            label = ", ".join(matched_interests[:2]) if matched_interests else "domain focus"
+            reasons.append(f"fits interests ({label})")
 
         if profile.preferences.remote_only:
             if any(k in searchable for k in ("remote", "online", "virtual", "global", "worldwide", "anywhere")):
                 score += 6
-                reasons.append("remote/global friendly")
+                reasons.append("remote/online friendly")
             else:
                 score -= 5
 
+        if profile.preferences.location and profile.preferences.location.strip().lower() not in {"", "global", "worldwide", "any"}:
+            loc = profile.preferences.location.strip().lower()
+            if loc in searchable or "global" in searchable or "online" in searchable:
+                score += 5
+                reasons.append(f"available in {profile.preferences.location}")
+
         if profile.preferences.requires_paid_or_prize:
             reward_lower = opp.reward.lower()
-            if any(k in reward_lower for k in ("$", "€", "£", "₹", "usd", "prize", "stipend", "grant", "paid", "funding")):
+            if any(k in reward_lower for k in ("$", "€", "£", "₹", "inr", "usd", "prize", "stipend", "grant", "paid", "funding")):
                 score += 6
                 reasons.append("includes monetary reward/funding")
             elif reward_lower in {"not listed", "n/a", ""}:
                 score -= 6
 
-        if opp.deadline:
-            score += 3
+        days_left = _days_until(opp.deadline)
+        if days_left is not None:
+            if days_left < 0:
+                score -= 25
+                reasons.append("deadline may have passed")
+            elif days_left <= 14:
+                score += 6
+                reasons.append(f"upcoming deadline ({days_left}d left)")
+            else:
+                score += 3
 
         final_score = max(15, min(99, score))
         if reasons:
             reason_text = "; ".join(reasons).capitalize() + "."
         else:
-            reason_text = f"Discovered live in {opp.category} matching general tech criteria."
+            reason_text = f"Discovered live in {opp.category} matching general criteria."
 
         opp_copy = opp.model_copy(
             update={

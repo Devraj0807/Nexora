@@ -3,6 +3,7 @@ import { ListChecks, MessageSquare, Minus, Send, Sparkles } from 'lucide-react'
 import { chatWithAI } from '../api'
 
 const QUICK_PROMPTS = [
+  'Find Unstop hackathons',
   'Best match for me?',
   'Soonest deadlines?',
   'Highest rewards?',
@@ -147,7 +148,7 @@ export default function ChatWidget({ profile, opportunities, onOpenPlan, onDisco
         ))}
         {sending && (
           <div className="inline-block rounded-2xl border border-white/10 bg-ground/80 px-3.5 py-2 text-xs text-soft animate-pulse">
-            {opportunities.length === 0 ? 'Scanning live web via TinyFish (~45–60s)...' : 'Thinking...'}
+            TinyFish AI is navigating live web sources (~30–60s)...
           </div>
         )}
       </div>

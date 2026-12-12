@@ -155,16 +155,41 @@ async def chat_with_assistant(req: ChatRequest):
     discovered_payload = None
     profile = req.profile or UserProfile()
 
-    q_words = set(re.findall(r"[a-z0-9]+", req.message.lower()))
+    q_lower = req.message.lower()
+    q_words = set(re.findall(r"[a-z0-9]+", q_lower))
     is_greeting = bool(q_words & {"hi", "hii", "hiii", "hello", "hey", "yo", "sup"}) and len(q_words) <= 4
     urls_in_msg = re.findall(r"https?://[^\s]+", req.message)
 
-    if (not opportunities and not is_greeting) or urls_in_msg:
+    # Also resolve well-known site mentions or explicit search requests in chat
+    if "unstop" in q_lower and not any("unstop.com" in u for u in urls_in_msg):
+        if "internship" in q_lower:
+            urls_in_msg.append("https://unstop.com/internships")
+        elif "scholarship" in q_lower:
+            urls_in_msg.append("https://unstop.com/scholarships")
+        else:
+            urls_in_msg.append("https://unstop.com/hackathons")
+
+    wants_live_fetch = bool(
+        urls_in_msg
+        or (not opportunities and not is_greeting)
+        or any(verb in q_lower for verb in ("find ", "search ", "fetch ", "scan ", "discover ", "check ", "get me "))
+    )
+
+    if wants_live_fetch:
+        # Infer categories from chat message if user asks for a specific type
+        inferred_cats = list(profile.categories)
+        for cat in ("Hackathon", "Internship", "Scholarship", "Grant", "Startup Program"):
+            if cat.lower() in q_lower and cat not in inferred_cats:
+                inferred_cats.insert(0, cat)
+
         targets = select_target_sources(
-            categories=profile.categories,
+            categories=inferred_cats,
             custom_urls=urls_in_msg,
-            max_curated=2,
+            max_curated=2 if not urls_in_msg else 1,
         )
+        if urls_in_msg:
+            targets = [(u, c) for u, c in targets if u in urls_in_msg or c == "Custom"] or targets[:2]
+
         if targets:
             start = time.perf_counter()
             try:

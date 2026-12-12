@@ -157,10 +157,12 @@ async def fetch_source_with_tinyfish(
         "X-API-Key": api_key,
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: Dict[str, Any] = {
         "url": url,
         "goal": _build_extraction_goal(category, profile),
     }
+    if any(dom in url.lower() for dom in ("unstop.com", "devpost.com", "bold.org", "internshala.com", "techstars.com")) or category == "Custom":
+        payload["browser_profile"] = "stealth"
 
     streaming_url: Optional[str] = None
     final_result: Any = None
