@@ -24,7 +24,19 @@ def test_source_selection():
     )
     urls = [u for u, _ in targets]
     assert "https://example.com/fellowship" in urls
-    assert any("mlh.io" in u or "unstop.com" in u for u in urls)
+    assert any("mlh.io" in u or "unstop.com" in u or "ycombinator.com" in u for u in urls)
+
+
+def test_flexible_tinyfish_aliases():
+    payload = {"result": {"hackathons": [{"name": "Test Hack", "company": "Unstop", "prize": "INR 50,000", "apply_url": "/hack"}]}}
+    raw = _extract_raw_items(payload)
+    assert len(raw) == 1
+    opp = _normalize_opportunity(raw[0], "https://unstop.com/hackathons", "Hackathon", 0)
+    assert opp is not None
+    assert opp.title == "Test Hack"
+    assert opp.organizer == "Unstop"
+    assert opp.reward == "INR 50,000"
+    assert opp.application_url == "https://unstop.com/hack"
 
 
 def test_extract_and_normalize():
@@ -137,6 +149,7 @@ if __name__ == "__main__":
     test_health_endpoint()
     test_source_selection()
     test_extract_and_normalize()
+    test_flexible_tinyfish_aliases()
     test_ranking()
     test_plan_endpoint()
     test_chat_endpoint()

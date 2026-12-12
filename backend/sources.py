@@ -4,8 +4,8 @@ from urllib.parse import urlparse
 
 CURATED_SOURCES: dict[str, List[str]] = {
     "Hackathon": [
-        "https://mlh.io/seasons/2026/events",
         "https://unstop.com/hackathons",
+        "https://mlh.io/seasons/2026/events",
         "https://devpost.com/hackathons",
     ],
     "Internship": [
@@ -13,8 +13,9 @@ CURATED_SOURCES: dict[str, List[str]] = {
         "https://www.ycombinator.com/internships",
     ],
     "Grant": [
-        "https://merge.club/grants",
         "https://www.ycombinator.com/rfs",
+        "https://unstop.com/competitions",
+        "https://merge.club/grants",
     ],
     "Scholarship": [
         "https://unstop.com/scholarships",
