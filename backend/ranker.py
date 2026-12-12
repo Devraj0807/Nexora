@@ -251,14 +251,15 @@ async def _try_gemini_plan(
         '"timeline": [{"when": str, "action": str}], "tips": [str]}. '
         "Include 3-4 checklist items, 3 timeline steps, and 2 concise tips."
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+    model = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }
     try:
         async with httpx.AsyncClient() as client:
-            resp = await client.post(url, json=payload, timeout=10.0)
+            resp = await client.post(url, json=payload, timeout=15.0)
         if resp.status_code != 200:
             return None
         data = resp.json()
@@ -323,14 +324,15 @@ async def _try_gemini_chat(
         'Return ONLY valid JSON: {"reply": string, "recommended_ids": [string]} '
         "(include up to 3 relevant opportunity IDs in recommended_ids if applicable)."
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+    model = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }
     try:
         async with httpx.AsyncClient() as client:
-            resp = await client.post(url, json=payload, timeout=10.0)
+            resp = await client.post(url, json=payload, timeout=15.0)
         if resp.status_code != 200:
             return None
         raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
