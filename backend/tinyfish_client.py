@@ -306,7 +306,7 @@ async def discover_live_opportunities(
         raise TinyFishConfigError("TINYFISH_API_KEY is not set in backend/.env")
 
     base_url = os.getenv("TINYFISH_BASE_URL", "https://agent.tinyfish.ai").strip()
-    timeout_seconds = float(os.getenv("TINYFISH_TIMEOUT_SECONDS", "75"))
+    timeout_seconds = float(os.getenv("TINYFISH_TIMEOUT_SECONDS", "95"))
 
     async def _run_with_wall_timeout(client: httpx.AsyncClient, url: str, cat: str):
         try:
