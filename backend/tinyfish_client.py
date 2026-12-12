@@ -1,0 +1,337 @@
+import asyncio
+import json
+import os
+import re
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urljoin
+
+import httpx
+
+from models import Opportunity, SourceStatus, UserProfile
+
+
+ALLOWED_CATEGORIES = {
+    "Hackathon",
+    "Internship",
+    "Scholarship",
+    "Grant",
+    "Startup Program",
+}
+
+EventCallback = Callable[[Dict[str, Any]], Awaitable[None]]
+
+
+class TinyFishConfigError(RuntimeError):
+    """Raised when TINYFISH_API_KEY is missing."""
+
+
+def _build_extraction_goal(category: str, profile: UserProfile) -> str:
+    skills_hint = ", ".join(profile.skills[:6]) if profile.skills else "software, AI, engineering"
+    interests_hint = ", ".join(profile.interests[:6]) if profile.interests else "technology, startups, research"
+    remote_hint = "Prefer remote or global opportunities if shown." if profile.preferences.remote_only else ""
+
+    return (
+        f"Extract up to 5 active {category} opportunities listed on this page "
+        f"(hackathons, internships, scholarships, grants, or startup programs). "
+        f"Prioritize items relevant to skills ({skills_hint}) and interests ({interests_hint}). {remote_hint} "
+        "For each item include: title, organizer, category "
+        "(one of: Hackathon, Internship, Scholarship, Grant, Startup Program), "
+        "deadline (YYYY-MM-DD if shown, else null), "
+        "deadline_raw (deadline text shown, or 'Rolling' / 'Not specified'), "
+        "eligibility (short summary), reward (prize/stipend/grant or 'Not listed'), "
+        "application_url (full URL), tags (2-4 keywords). "
+        'Return ONLY JSON: {"opportunities": [...]}'
+    )
+
+
+def _strip_code_fences(text: str) -> str:
+    cleaned = text.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
+    if fence_match:
+        return fence_match.group(1).strip()
+    return cleaned
+
+
+def _extract_raw_items(payload: Any) -> List[Dict[str, Any]]:
+    """Normalize diverse TinyFish response shapes into a list of opportunity dicts."""
+    if payload is None:
+        return []
+
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+
+    if isinstance(payload, str):
+        cleaned = _strip_code_fences(payload)
+        try:
+            parsed = json.loads(cleaned)
+            return _extract_raw_items(parsed)
+        except json.JSONDecodeError:
+            obj_match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", cleaned)
+            if obj_match:
+                try:
+                    return _extract_raw_items(json.loads(obj_match.group(1)))
+                except json.JSONDecodeError:
+                    return []
+            return []
+
+    if isinstance(payload, dict):
+        for key in ("opportunities", "items", "results", "data", "output", "result"):
+            if key in payload and payload[key] is not None:
+                items = _extract_raw_items(payload[key])
+                if items:
+                    return items
+        if "title" in payload:
+            return [payload]
+
+    return []
+
+
+def _coerce_category(raw_cat: Any, fallback_cat: str) -> str:
+    if isinstance(raw_cat, str):
+        normalized = raw_cat.strip().lower()
+        for allowed in ALLOWED_CATEGORIES:
+            if allowed.lower() == normalized or allowed.lower() in normalized:
+                return allowed
+    if fallback_cat in ALLOWED_CATEGORIES:
+        return fallback_cat
+    return "Hackathon"
+
+
+def _normalize_opportunity(
+    raw: Dict[str, Any],
+    source_url: str,
+    fallback_cat: str,
+    idx: int,
+) -> Optional[Opportunity]:
+    title = str(raw.get("title") or "").strip()
+    if not title:
+        return None
+
+    organizer = str(raw.get("organizer") or "").strip() or "See source page"
+    category = _coerce_category(raw.get("category"), fallback_cat)
+
+    deadline_val = raw.get("deadline")
+    deadline = str(deadline_val).strip() if deadline_val else None
+    if deadline and deadline.lower() in {"null", "none", "n/a", "rolling", "not specified"}:
+        deadline = None
+
+    deadline_raw = str(raw.get("deadline_raw") or "").strip() or (deadline or "Not specified")
+    eligibility = str(raw.get("eligibility") or "").strip() or "See application page"
+    reward = str(raw.get("reward") or "").strip() or "Not listed"
+
+    raw_app_url = str(raw.get("application_url") or raw.get("link") or raw.get("url") or "").strip()
+    application_url = urljoin(source_url, raw_app_url) if raw_app_url else source_url
+    if not application_url.startswith(("http://", "https://")):
+        application_url = source_url
+
+    raw_tags = raw.get("tags") or []
+    tags = [str(t).strip() for t in raw_tags if str(t).strip()][:5] if isinstance(raw_tags, list) else []
+
+    return Opportunity(
+        id=f"opp_{abs(hash((title.lower(), application_url))) % 10_000_000}_{idx}",
+        title=title,
+        organizer=organizer,
+        category=category,
+        deadline=deadline,
+        deadline_raw=deadline_raw,
+        eligibility=eligibility,
+        reward=reward,
+        application_url=application_url,
+        source_url=source_url,
+        tags=tags,
+    )
+
+
+async def fetch_source_with_tinyfish(
+    client: httpx.AsyncClient,
+    url: str,
+    category: str,
+    profile: UserProfile,
+    api_key: str,
+    base_url: str,
+    timeout_seconds: float,
+    on_event: Optional[EventCallback] = None,
+) -> Tuple[SourceStatus, List[Opportunity]]:
+    endpoint = f"{base_url.rstrip('/')}/v1/automation/run-sse"
+    headers = {
+        "X-API-Key": api_key,
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "url": url,
+        "goal": _build_extraction_goal(category, profile),
+    }
+
+    streaming_url: Optional[str] = None
+    final_result: Any = None
+    error_message: Optional[str] = None
+
+    try:
+        async with client.stream(
+            "POST",
+            endpoint,
+            headers=headers,
+            json=payload,
+            timeout=timeout_seconds,
+        ) as response:
+            if response.status_code != 200:
+                body_text = (await response.aread()).decode("utf-8", errors="ignore")
+                err_msg = f"TinyFish HTTP {response.status_code}: {body_text[:180]}"
+                if on_event:
+                    await on_event({"type": "SOURCE_ERROR", "url": url, "error": err_msg})
+                return (
+                    SourceStatus(url=url, category=category, status="failed", count=0, error=err_msg),
+                    [],
+                )
+
+            async for raw_line in response.aiter_lines():
+                if not raw_line or not raw_line.startswith("data:"):
+                    continue
+                data_str = raw_line[len("data:") :].strip()
+                if not data_str:
+                    continue
+                try:
+                    event = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+
+                ev_type = str(event.get("type") or "").upper()
+                if ev_type == "STREAMING_URL":
+                    streaming_url = event.get("streaming_url")
+                    if on_event:
+                        await on_event(
+                            {"type": "STREAMING_URL", "url": url, "streaming_url": streaming_url}
+                        )
+                elif ev_type == "PROGRESS":
+                    if on_event:
+                        await on_event(
+                            {
+                                "type": "PROGRESS",
+                                "url": url,
+                                "purpose": event.get("purpose", "Navigating..."),
+                            }
+                        )
+                elif ev_type == "COMPLETE":
+                    final_result = event.get("result")
+                    if str(event.get("status", "")).upper() == "FAILED":
+                        error_message = str(event.get("error") or "TinyFish run failed")
+                    break
+                elif ev_type in {"ERROR", "FAILED"}:
+                    error_message = str(event.get("error") or event.get("message") or "TinyFish error")
+                    break
+
+        if error_message and final_result is None:
+            if on_event:
+                await on_event({"type": "SOURCE_ERROR", "url": url, "error": error_message})
+            return (
+                SourceStatus(
+                    url=url,
+                    category=category,
+                    status="failed",
+                    count=0,
+                    streaming_url=streaming_url,
+                    error=error_message[:180],
+                ),
+                [],
+            )
+
+        raw_items = _extract_raw_items(final_result)
+        opportunities: List[Opportunity] = []
+        for idx, item in enumerate(raw_items):
+            opp = _normalize_opportunity(item, source_url=url, fallback_cat=category, idx=idx)
+            if opp is not None:
+                opportunities.append(opp)
+
+        if on_event:
+            await on_event(
+                {
+                    "type": "SOURCE_DONE",
+                    "url": url,
+                    "count": len(opportunities),
+                    "streaming_url": streaming_url,
+                }
+            )
+
+        return (
+            SourceStatus(
+                url=url,
+                category=category,
+                status="success",
+                count=len(opportunities),
+                streaming_url=streaming_url,
+            ),
+            opportunities,
+        )
+    except httpx.TimeoutException:
+        err = f"Timed out after {int(timeout_seconds)}s"
+        if on_event:
+            await on_event({"type": "SOURCE_ERROR", "url": url, "error": err})
+        return (
+            SourceStatus(
+                url=url,
+                category=category,
+                status="failed",
+                count=0,
+                streaming_url=streaming_url,
+                error=err,
+            ),
+            [],
+        )
+    except Exception as exc:
+        err = str(exc)[:180]
+        if on_event:
+            await on_event({"type": "SOURCE_ERROR", "url": url, "error": err})
+        return (
+            SourceStatus(
+                url=url,
+                category=category,
+                status="failed",
+                count=0,
+                streaming_url=streaming_url,
+                error=err,
+            ),
+            [],
+        )
+
+
+async def discover_live_opportunities(
+    targets: List[Tuple[str, str]],
+    profile: UserProfile,
+    on_event: Optional[EventCallback] = None,
+) -> Tuple[List[SourceStatus], List[Opportunity]]:
+    api_key = os.getenv("TINYFISH_API_KEY", "").strip()
+    if not api_key:
+        raise TinyFishConfigError("TINYFISH_API_KEY is not set in backend/.env")
+
+    base_url = os.getenv("TINYFISH_BASE_URL", "https://agent.tinyfish.ai").strip()
+    timeout_seconds = float(os.getenv("TINYFISH_TIMEOUT_SECONDS", "120"))
+
+    async with httpx.AsyncClient() as client:
+        tasks = [
+            fetch_source_with_tinyfish(
+                client=client,
+                url=url,
+                category=cat,
+                profile=profile,
+                api_key=api_key,
+                base_url=base_url,
+                timeout_seconds=timeout_seconds,
+                on_event=on_event,
+            )
+            for url, cat in targets
+        ]
+        results = await asyncio.gather(*tasks)
+
+    statuses: List[SourceStatus] = []
+    all_opportunities: List[Opportunity] = []
+    seen_keys: set[Tuple[str, str]] = set()
+
+    for status, opps in results:
+        statuses.append(status)
+        for opp in opps:
+            dedup_key = (opp.title.lower().strip(), opp.application_url.strip())
+            if dedup_key not in seen_keys:
+                seen_keys.add(dedup_key)
+                all_opportunities.append(opp)
+
+    return statuses, all_opportunities

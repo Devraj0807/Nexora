@@ -1,0 +1,143 @@
+import asyncio
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+
+from models import DiscoverRequest, DiscoverResponse, PlanRequest, PlanResponse
+from ranker import generate_action_plan, rank_opportunities
+from sources import select_target_sources
+from tinyfish_client import TinyFishConfigError, discover_live_opportunities
+
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
+
+app = FastAPI(
+    title="OpportunityX Backend",
+    description="Autonomous Opportunity Discovery Agent powered by live TinyFish API",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health_check():
+    tinyfish_key = os.getenv("TINYFISH_API_KEY", "").strip()
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    return {
+        "status": "ok",
+        "tinyfish_configured": bool(tinyfish_key),
+        "llm_configured": bool(gemini_key),
+    }
+
+
+@app.post("/api/discover", response_model=DiscoverResponse)
+async def discover_opportunities(req: DiscoverRequest):
+    targets = select_target_sources(
+        categories=req.profile.categories,
+        custom_urls=req.custom_urls,
+    )
+    if not targets:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid target URLs or categories provided.",
+        )
+
+    start = time.perf_counter()
+    try:
+        sources_checked, raw_opportunities = await discover_live_opportunities(
+            targets=targets,
+            profile=req.profile,
+        )
+    except TinyFishConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    ranked = rank_opportunities(raw_opportunities, req.profile)
+    duration_ms = int((time.perf_counter() - start) * 1000)
+
+    return DiscoverResponse(
+        run_id=f"run_{uuid.uuid4().hex[:8]}",
+        duration_ms=duration_ms,
+        sources_checked=sources_checked,
+        opportunities=ranked,
+    )
+
+
+@app.post("/api/discover/stream")
+async def discover_opportunities_stream(req: DiscoverRequest):
+    """SSE endpoint that streams live TinyFish progress events and final ranked results."""
+    targets = select_target_sources(
+        categories=req.profile.categories,
+        custom_urls=req.custom_urls,
+    )
+    if not targets:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid target URLs or categories provided.",
+        )
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def on_event(ev: dict):
+            await queue.put(ev)
+
+        async def runner():
+            start = time.perf_counter()
+            try:
+                sources_checked, raw_opportunities = await discover_live_opportunities(
+                    targets=targets,
+                    profile=req.profile,
+                    on_event=on_event,
+                )
+                ranked = rank_opportunities(raw_opportunities, req.profile)
+                duration_ms = int((time.perf_counter() - start) * 1000)
+                final_payload = DiscoverResponse(
+                    run_id=f"run_{uuid.uuid4().hex[:8]}",
+                    duration_ms=duration_ms,
+                    sources_checked=sources_checked,
+                    opportunities=ranked,
+                ).model_dump()
+                await queue.put({"type": "RESULT", "data": final_payload})
+            except TinyFishConfigError as exc:
+                await queue.put({"type": "FATAL_ERROR", "error": str(exc)})
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(runner())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@app.post("/api/plan", response_model=PlanResponse)
+async def create_action_plan(req: PlanRequest):
+    return await generate_action_plan(req.profile, req.opportunity)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)

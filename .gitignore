@@ -1,0 +1,21 @@
+# Secrets & environment
+.env
+backend/.env
+*.env.local
+
+# Python virtualenvs & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Node / frontend (for teammate)
+node_modules/
+dist/
+.next/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
