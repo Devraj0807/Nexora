@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --color-ground: #0d0b2b;
+  --color-panel: #1a1748;
+  --color-line: #3b377a;
+  --color-ink: #f5f4ff;
+  --color-soft: #bdbbe8;
+  --color-profile: #c4a7ff;
+  --color-scan: #52e0f0;
+  --color-feed: #ff8fab;
+  --color-plan: #ffd166;
+}
+
+body {
+  @apply bg-ground text-ink font-sans antialiased;
+  color-scheme: dark;
+  min-height: 100vh;
+  background-image:
+    radial-gradient(60rem 40rem at 0% -10%, #5b2a9e88, transparent 70%),
+    radial-gradient(50rem 36rem at 100% 0%, #0b6f8a77, transparent 70%),
+    radial-gradient(60rem 40rem at 70% 110%, #8c245d66, transparent 70%);
+  background-attachment: fixed;
+}
+h1, h2, h3 { @apply font-display; }
+:focus-visible { outline: 3px solid var(--color-scan); outline-offset: 2px; }
+
+.field { @apply w-full rounded-lg border border-line bg-ground/70 px-3 py-2 text-ink placeholder:text-soft/60; }
+.glass {
+  @apply rounded-3xl border border-white/10 bg-panel/75;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 20px 50px -30px #000, inset 0 1px 0 #ffffff14;
+}
+.card-lift { transition: transform .2s, border-color .2s, box-shadow .2s; }
+.card-lift:hover { transform: translateY(-4px); border-color: var(--accent); box-shadow: 0 24px 50px -28px var(--accent); }
+
+@keyframes sweep { to { transform: rotate(360deg); } }
+.sweep { animation: sweep 2.2s linear infinite; }
+.orbit { animation: sweep 40s linear infinite; }
+.counter-orbit { animation: sweep 40s linear infinite reverse; }
+@keyframes slide-in { from { transform: translateX(100%); } }
+.slide-in { animation: slide-in .25s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .sweep, .orbit, .counter-orbit, .slide-in, .animate-pulse { animation: none !important; }
+  .card-lift:hover { transform: none; }
+}

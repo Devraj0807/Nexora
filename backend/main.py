@@ -46,8 +46,10 @@ def health_check():
 
 @app.post("/api/discover", response_model=DiscoverResponse)
 async def discover_opportunities(req: DiscoverRequest):
+    profile = req.profile
+    assert profile is not None
     targets = select_target_sources(
-        categories=req.profile.categories,
+        categories=profile.categories,
         custom_urls=req.custom_urls,
     )
     if not targets:
@@ -60,12 +62,12 @@ async def discover_opportunities(req: DiscoverRequest):
     try:
         sources_checked, raw_opportunities = await discover_live_opportunities(
             targets=targets,
-            profile=req.profile,
+            profile=profile,
         )
     except TinyFishConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    ranked = rank_opportunities(raw_opportunities, req.profile)
+    ranked = rank_opportunities(raw_opportunities, profile)
     duration_ms = int((time.perf_counter() - start) * 1000)
 
     return DiscoverResponse(
@@ -79,8 +81,10 @@ async def discover_opportunities(req: DiscoverRequest):
 @app.post("/api/discover/stream")
 async def discover_opportunities_stream(req: DiscoverRequest):
     """SSE endpoint that streams live TinyFish progress events and final ranked results."""
+    profile = req.profile
+    assert profile is not None
     targets = select_target_sources(
-        categories=req.profile.categories,
+        categories=profile.categories,
         custom_urls=req.custom_urls,
     )
     if not targets:
@@ -100,10 +104,10 @@ async def discover_opportunities_stream(req: DiscoverRequest):
             try:
                 sources_checked, raw_opportunities = await discover_live_opportunities(
                     targets=targets,
-                    profile=req.profile,
+                    profile=profile,
                     on_event=on_event,
                 )
-                ranked = rank_opportunities(raw_opportunities, req.profile)
+                ranked = rank_opportunities(raw_opportunities, profile)
                 duration_ms = int((time.perf_counter() - start) * 1000)
                 final_payload = DiscoverResponse(
                     run_id=f"run_{uuid.uuid4().hex[:8]}",

@@ -72,7 +72,7 @@ def rank_opportunities(
             else:
                 score -= 5
 
-        if profile.preferences.paid_or_prize_only:
+        if profile.preferences.requires_paid_or_prize:
             reward_lower = opp.reward.lower()
             if any(k in reward_lower for k in ("$", "€", "£", "₹", "usd", "prize", "stipend", "grant", "paid", "funding")):
                 score += 6

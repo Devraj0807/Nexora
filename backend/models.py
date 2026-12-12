@@ -1,5 +1,5 @@
 from typing import List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 CategoryType = Literal[
@@ -15,6 +15,11 @@ class UserPreferences(BaseModel):
     remote_only: bool = False
     location: str = "Global"
     paid_or_prize_only: bool = False
+    paid_only: Optional[bool] = None
+
+    @property
+    def requires_paid_or_prize(self) -> bool:
+        return bool(self.paid_or_prize_only or self.paid_only)
 
 
 class UserProfile(BaseModel):
@@ -25,8 +30,23 @@ class UserProfile(BaseModel):
 
 
 class DiscoverRequest(BaseModel):
-    profile: UserProfile
+    profile: Optional[UserProfile] = None
+    skills: List[str] = Field(default_factory=list)
+    interests: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    preferences: UserPreferences = Field(default_factory=UserPreferences)
     custom_urls: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _ensure_profile(self) -> "DiscoverRequest":
+        if self.profile is None:
+            self.profile = UserProfile(
+                skills=self.skills,
+                interests=self.interests,
+                categories=self.categories,
+                preferences=self.preferences,
+            )
+        return self
 
 
 class SourceStatus(BaseModel):
@@ -80,12 +100,26 @@ class PlanRequest(BaseModel):
 
 class ChecklistItem(BaseModel):
     step: str
+    task: Optional[str] = None
     priority: Literal["High", "Medium", "Low"] = "Medium"
+
+    @model_validator(mode="after")
+    def _sync_task(self) -> "ChecklistItem":
+        if not self.task:
+            self.task = self.step
+        return self
 
 
 class TimelineStep(BaseModel):
     when: str
     action: str
+    label: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _sync_label(self) -> "TimelineStep":
+        if not self.label:
+            self.label = self.action
+        return self
 
 
 class PlanResponse(BaseModel):
