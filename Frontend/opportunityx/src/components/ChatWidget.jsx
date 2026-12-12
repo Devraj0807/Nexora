@@ -8,7 +8,7 @@ const QUICK_PROMPTS = [
   'Highest rewards?',
 ]
 
-export default function ChatWidget({ profile, opportunities, onOpenPlan }) {
+export default function ChatWidget({ profile, opportunities, onOpenPlan, onDiscovered }) {
   const [minimized, setMinimized] = useState(true)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -44,6 +44,9 @@ export default function ChatWidget({ profile, opportunities, onOpenPlan }) {
         profile,
         opportunities,
       })
+      if (res.discovered && onDiscovered) {
+        onDiscovered(res.discovered)
+      }
       setMessages((prev) => [
         ...prev,
         { role: 'assistant', content: res.reply, recommendedIds: res.recommendedIds },
@@ -144,7 +147,7 @@ export default function ChatWidget({ profile, opportunities, onOpenPlan }) {
         ))}
         {sending && (
           <div className="inline-block rounded-2xl border border-white/10 bg-ground/80 px-3.5 py-2 text-xs text-soft animate-pulse">
-            Thinking...
+            {opportunities.length === 0 ? 'Scanning live web via TinyFish (~45–60s)...' : 'Thinking...'}
           </div>
         )}
       </div>

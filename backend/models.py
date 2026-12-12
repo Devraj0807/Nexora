@@ -145,3 +145,4 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     recommended_ids: List[str] = Field(default_factory=list)
+    discovered: Optional[DiscoverResponse] = None

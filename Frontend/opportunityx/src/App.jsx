@@ -188,6 +188,12 @@ export default function App() {
         profile={request.current || toRequest(form)}
         opportunities={result?.opportunities || []}
         onOpenPlan={setPlanFor}
+        onDiscovered={(data) => {
+          setResult(data)
+          if (data.opportunities?.length) {
+            notify('success', `TinyFish scan finished: ${data.opportunities.length} found`, 'Loaded into your feed and AI chat.')
+          }
+        }}
       />
       <Toasts toasts={toasts} dismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
     </div>

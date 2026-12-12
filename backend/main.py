@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from models import (
     DiscoverResponse,
     PlanRequest,
     PlanResponse,
+    UserProfile,
 )
 from ranker import answer_chat, generate_action_plan, rank_opportunities
 from sources import select_target_sources
@@ -149,12 +151,48 @@ async def create_action_plan(req: PlanRequest):
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_with_assistant(req: ChatRequest):
-    return await answer_chat(
+    opportunities = req.opportunities
+    discovered_payload = None
+    profile = req.profile or UserProfile()
+
+    q_words = set(re.findall(r"[a-z0-9]+", req.message.lower()))
+    is_greeting = bool(q_words & {"hi", "hii", "hiii", "hello", "hey", "yo", "sup"}) and len(q_words) <= 4
+    urls_in_msg = re.findall(r"https?://[^\s]+", req.message)
+
+    if (not opportunities and not is_greeting) or urls_in_msg:
+        targets = select_target_sources(
+            categories=profile.categories,
+            custom_urls=urls_in_msg,
+            max_curated=2,
+        )
+        if targets:
+            start = time.perf_counter()
+            try:
+                sources_checked, raw_opps = await discover_live_opportunities(
+                    targets=targets,
+                    profile=profile,
+                )
+                ranked = rank_opportunities(raw_opps, profile)
+                duration_ms = int((time.perf_counter() - start) * 1000)
+                if ranked or sources_checked:
+                    opportunities = ranked
+                    discovered_payload = DiscoverResponse(
+                        run_id=f"run_{uuid.uuid4().hex[:8]}",
+                        duration_ms=duration_ms,
+                        sources_checked=sources_checked,
+                        opportunities=ranked,
+                    )
+            except TinyFishConfigError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    res = await answer_chat(
         message=req.message,
         history=req.history,
-        profile=req.profile,
-        opportunities=req.opportunities,
+        profile=profile,
+        opportunities=opportunities,
     )
+    res.discovered = discovered_payload
+    return res
 
 
 if __name__ == "__main__":

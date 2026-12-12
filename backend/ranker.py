@@ -300,6 +300,29 @@ def _build_grounded_chat_reply(
     opportunities: List[Opportunity],
 ) -> ChatResponse:
     q = message.strip().lower()
+    words = set(re.findall(r"[a-z0-9]+", q))
+
+    if words & {"hi", "hii", "hiii", "hello", "hey", "yo", "sup"} and len(words) <= 4:
+        skills_note = (
+            f" I see your skills ({', '.join(profile.skills[:4])})."
+            if profile and profile.skills
+            else ""
+        )
+        if opportunities:
+            return ChatResponse(
+                reply=(
+                    f"Hey!{skills_note} I currently have {len(opportunities)} live opportunities from TinyFish loaded. "
+                    "Ask me about the best match, soonest deadlines, rewards, or eligibility!"
+                ),
+                recommended_ids=[o.id for o in opportunities[:2]],
+            )
+        return ChatResponse(
+            reply=(
+                f"Hey!{skills_note} Click 'Discover Opportunities' on the left (or paste a URL in Judge's Challenge) "
+                "to run a live TinyFish scan—once results load, I can rank matches, compare deadlines, and highlight rewards."
+            ),
+            recommended_ids=[],
+        )
 
     if not opportunities:
         skills_note = (

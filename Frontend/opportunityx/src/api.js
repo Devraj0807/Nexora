@@ -44,9 +44,19 @@ export async function getPlan(profile, opportunity, signal) {
 }
 
 export async function chatWithAI({ message, history, profile, opportunities }, signal) {
-  const data = await post('/api/chat', { message, history, profile, opportunities }, { signal, timeoutMs: 30000 })
+  const data = await post('/api/chat', { message, history, profile, opportunities }, { signal, timeoutMs: 180000 })
   return {
     reply: data.reply || 'No response received.',
     recommendedIds: Array.isArray(data.recommended_ids) ? data.recommended_ids : [],
+    discovered: data.discovered
+      ? {
+          opportunities: (data.discovered.opportunities || []).map((o) => ({
+            ...o,
+            id: String(o.id ?? `${o.source_url}|${o.title}|${o.organizer}`),
+          })),
+          sources: data.discovered.sources_checked || [],
+          durationMs: data.discovered.duration_ms,
+        }
+      : null,
   }
 }
